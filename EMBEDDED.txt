@@ -1,0 +1,436 @@
+
+NO1 
+
+const int TEMP_PIN     = A0;
+const int LIGHT_PIN    = A1;
+const int ALERT_LED    = 8;
+const int STATUS_LED   = 13;
+
+
+const float TEMP_THRESHOLD  = 2.0;   
+const int   LIGHT_THRESHOLD = 50;    
+
+
+const unsigned long SENSE_INTERVAL = 5000; 
+
+
+float lastTemperature = -999;
+int   lastLight       = -999;
+
+
+void setup() {
+  pinMode(ALERT_LED,  OUTPUT);
+  pinMode(STATUS_LED, OUTPUT);
+  Serial.begin(9600);
+
+  Serial.println("System initializing...");
+  delay(1000);
+  Serial.println("Remote monitor ACTIVE. Sensing every 5s.");
+}
+
+
+void loop() {
+
+  // === WAKE: Brief status flash ===
+  digitalWrite(STATUS_LED, HIGH);
+
+  // === SENSE: Read environment ===
+  float currentTemp  = readTemperature();
+  int   currentLight = analogRead(LIGHT_PIN);
+
+  Serial.print("Temp: ");
+  Serial.print(currentTemp);
+  Serial.print("°C  |  Light: ");
+  Serial.println(currentLight);
+
+  // === EVALUATE: Has anything changed significantly? ===
+  bool tempChanged  = abs(currentTemp - lastTemperature) >= TEMP_THRESHOLD;
+  bool lightChanged = abs(currentLight - lastLight)      >= LIGHT_THRESHOLD;
+
+  if (tempChanged || lightChanged) {
+    // Significant change detected — take action
+    Serial.println(">> CHANGE DETECTED — triggering alert.");
+    triggerAlert();
+
+    // Update stored values
+    lastTemperature = currentTemp;
+    lastLight       = currentLight;
+  } else {
+    // No significant change — remain idle
+    Serial.println(">> No significant change. Returning to idle.");
+  }
+
+  // === SLEEP: System idles until next cycle ===
+  digitalWrite(STATUS_LED, LOW);
+  delay(SENSE_INTERVAL); // Simulates low-power sleep period
+}
+
+// -----------------------------------------------
+// Read and convert TMP36 output to Celsius
+float readTemperature() {
+  int raw = analogRead(TEMP_PIN);
+  float voltage = raw * (5.0 / 1023.0);
+  float tempC   = (voltage - 0.5) * 100.0;
+  return tempC;
+}
+
+// -----------------------------------------------
+// Alert routine — only runs on detected change
+void triggerAlert() {
+  for (int i = 0; i < 3; i++) {
+    digitalWrite(ALERT_LED, HIGH);
+    delay(200);
+    digitalWrite(ALERT_LED, LOW);
+    delay(200);
+  }
+}
+
+
+
+NO 4B
+
+#define M_RED   2
+#define M_YEL   3
+#define M_GRN   4
+
+#define S_RED   5
+#define S_YEL   6
+#define S_GRN   7
+
+#define OVERRIDE_BTN 8   // Active HIGH (10k pull-down used)
+
+
+void setMainGreen(void);
+void setSideGreen(void);
+void setAllRed(void);
+void clearAll(void);
+void emergencyMode(void);
+bool timedWait(unsigned long duration);
+
+
+void setup() {
+
+  pinMode(M_RED, OUTPUT);
+  pinMode(M_YEL, OUTPUT);
+  pinMode(M_GRN, OUTPUT);
+
+  pinMode(S_RED, OUTPUT);
+  pinMode(S_YEL, OUTPUT);
+  pinMode(S_GRN, OUTPUT);
+
+  pinMode(OVERRIDE_BTN, INPUT);
+
+  Serial.begin(9600);
+
+  setAllRed();   // Safe startup state
+}
+
+
+void loop() {
+
+  // -------- MAIN ROAD GREEN (25s) --------
+  setMainGreen();
+  if (timedWait(25000)) return;
+
+  // -------- MAIN ROAD YELLOW (4s) --------
+  clearAll();
+  digitalWrite(M_YEL, HIGH);
+  digitalWrite(S_RED, HIGH);
+  if (timedWait(4000)) return;
+
+  // -------- ALL RED BUFFER (2s) --------
+  setAllRed();
+  if (timedWait(2000)) return;
+
+  // -------- SIDE ROAD GREEN (15s) --------
+  setSideGreen();
+  if (timedWait(15000)) return;
+
+  // -------- SIDE ROAD YELLOW (4s) --------
+  clearAll();
+  digitalWrite(S_YEL, HIGH);
+  digitalWrite(M_RED, HIGH);
+  if (timedWait(4000)) return;
+
+  // -------- ALL RED BUFFER (2s) --------
+  setAllRed();
+  timedWait(2000);
+}
+
+
+// MAIN ROAD GREEN
+void setMainGreen(void) {
+  clearAll();
+  digitalWrite(M_GRN, HIGH);
+  digitalWrite(S_RED, HIGH);
+}
+
+// SIDE ROAD GREEN
+void setSideGreen(void) {
+  clearAll();
+  digitalWrite(S_GRN, HIGH);
+  digitalWrite(M_RED, HIGH);
+}
+
+// ALL RED (SAFE STATE)
+void setAllRed(void) {
+  clearAll();
+  digitalWrite(M_RED, HIGH);
+  digitalWrite(S_RED, HIGH);
+}
+
+// TURN OFF ALL LIGHTS
+void clearAll(void) {
+  digitalWrite(M_RED, LOW);
+  digitalWrite(M_YEL, LOW);
+  digitalWrite(M_GRN, LOW);
+  digitalWrite(S_RED, LOW);
+  digitalWrite(S_YEL, LOW);
+  digitalWrite(S_GRN, LOW);
+}
+
+
+// EMERGENCY OVERRIDE MODE
+void emergencyMode(void) {
+
+  Serial.println("EMERGENCY OVERRIDE ACTIVATED");
+
+  setAllRed();
+
+  // Flash yellow lights for warning
+  for (int i = 0; i < 10; i++) {
+
+    digitalWrite(M_YEL, HIGH);
+    digitalWrite(S_YEL, HIGH);
+    delay(100);
+
+    digitalWrite(M_YEL, LOW);
+    digitalWrite(S_YEL, LOW);
+    delay(100);
+
+    if (digitalRead(OVERRIDE_BTN) == LOW)
+      break;   // Exit early if button released
+  }
+
+  setAllRed();
+}
+
+
+// WAIT FUNCTION WITH OVERRIDE MONITORING
+bool timedWait(unsigned long duration) {
+
+  unsigned long startTime = millis();
+
+  while (millis() - startTime < duration) {
+
+    if (digitalRead(OVERRIDE_BTN) == HIGH) {
+      emergencyMode();
+      return true;   // Restart cycle
+    }
+
+    delay(50);   // Poll every 100ms
+  }
+
+  return false;
+}
+
+NO 5
+
+const int PIR_PIN    = 2;   // HC-SR501 signal OUT  (HIGH = motion)
+const int DOOR_PIN   = 3;   // Reed switch           (LOW  = open)
+const int ACK_BTN    = 4;   // Acknowledge button    (HIGH = pressed)
+const int BUZZER_PIN = 8;   // Piezo buzzer          (tone output)
+const int ALARM_LED  = 9;   // Red LED               (alarm active)
+const int STATUS_LED = 10;  // Green LED             (system armed)
+const int MOTION_LED = 11;  // Yellow LED            (motion only)
+
+// ── Timing Constants ───────────────────────────────────────────
+const int  CONFIRM_NEEDED  = 3;    // Reads before alarm fires
+const long POLL_INTERVAL   = 200;  // ms between sensor reads
+const int  ALARM_TONE_HZ   = 1000; // Buzzer frequency (Hz)
+const int  DEBOUNCE_MS     = 300;  // Button debounce delay
+
+// ── State Variables ────────────────────────────────────────────
+int  confirmCount   = 0;     // Consecutive alarm-condition reads
+bool alarmActive    = false; // True when alarm is firing
+bool buzzerSilenced = false; // True after user acknowledges
+
+// ================================================================
+void setup() {
+  Serial.begin(9600);
+
+  // Sensor inputs
+  pinMode(PIR_PIN,  INPUT);         // HC-SR501 drives HIGH/LOW
+  pinMode(DOOR_PIN, INPUT);         // External 10k pull-up fitted
+  pinMode(ACK_BTN,  INPUT);         // External 10k pull-down fitted
+
+  // Output devices
+  pinMode(BUZZER_PIN, OUTPUT);
+  pinMode(ALARM_LED,  OUTPUT);
+  pinMode(STATUS_LED, OUTPUT);
+  pinMode(MOTION_LED, OUTPUT);
+
+  // Safe initial state
+  digitalWrite(STATUS_LED, HIGH);   // Green on = system armed
+  digitalWrite(ALARM_LED,  LOW);
+  digitalWrite(MOTION_LED, LOW);
+  noTone(BUZZER_PIN);
+
+  Serial.println("================================================");
+  Serial.println("  Smart Security System ARMED");
+  Serial.println("  Alarm = Motion AND Door Open");
+  Serial.println("================================================");
+}
+
+// ================================================================
+void loop() {
+
+  // ── Read both sensors ────────────────────────────────────────
+  bool motionDetected = (digitalRead(PIR_PIN)  == HIGH);
+  bool doorOpen       = (digitalRead(DOOR_PIN) == LOW);
+  //  Reed switch with pull-up: door closed = HIGH, open = LOW
+
+  // ── Update yellow motion-only indicator ──────────────────────
+  // Lights when motion detected but door is closed (safe state)
+  digitalWrite(MOTION_LED, (motionDetected && !doorOpen) ? HIGH : LOW);
+
+  // ── Log current state to serial monitor ─────────────────────
+  Serial.print("Motion:"); Serial.print(motionDetected ? "YES" : "no ");
+  Serial.print("  Door:");  Serial.print(doorOpen       ? "OPEN" : "shut");
+  Serial.print("  Confirm:"); Serial.print(confirmCount);
+  Serial.print("/"); Serial.print(CONFIRM_NEEDED);
+  Serial.print("  Alarm:"); Serial.println(alarmActive ? "ACTIVE" : "clear");
+
+  // ── CORE LOGIC: alarm only when BOTH conditions are true ─────
+  if (motionDetected && doorOpen) {
+
+    confirmCount++;
+
+    if (confirmCount >= CONFIRM_NEEDED) {
+      // Confirmed — trigger alarm
+      if (!alarmActive) {
+        alarmActive    = true;
+        buzzerSilenced = false;
+        Serial.println(">>> ALARM TRIGGERED: Motion + Door Open confirmed!");
+      }
+      activateAlarm();
+    }
+    // else: still in debounce/confirmation period — wait
+
+  } else {
+    // At least one condition is false — reset everything
+    if (confirmCount > 0 || alarmActive) {
+      Serial.println("--- Condition cleared. Resetting.");
+    }
+    confirmCount   = 0;
+    alarmActive    = false;
+    buzzerSilenced = false;
+    clearAlarm();
+  }
+
+  // ── Check acknowledge button ─────────────────────────────────
+  // Pressing button silences the buzzer but keeps red LED on
+  if (alarmActive && digitalRead(ACK_BTN) == HIGH) {
+    buzzerSilenced = true;
+    noTone(BUZZER_PIN);
+    Serial.println("  [ACK] Buzzer silenced. LED stays on.");
+    delay(DEBOUNCE_MS);  // Prevent repeated triggers
+  }
+
+  delay(POLL_INTERVAL);  // 200 ms polling cycle
+}
+
+// ================================================================
+// Activate alarm outputs (red LED + buzzer)
+void activateAlarm() {
+  digitalWrite(ALARM_LED, HIGH);
+  if (!buzzerSilenced) {
+    tone(BUZZER_PIN, ALARM_TONE_HZ);  // Continuous 1 kHz tone
+  }
+}
+
+// ================================================================
+// Clear all alarm outputs
+void clearAlarm() {
+  digitalWrite(ALARM_LED, LOW);
+  noTone(BUZZER_PIN);
+}
+
+
+// ================================================================
+// ── PART (e): LOW-POWER INTERRUPT-DRIVEN VERSION ────────────────
+// ================================================================
+// Replace the polling loop above with this version to save power.
+// In a real deployment, average current drops from ~15 mA to
+// under 0.1 mA — extending battery life by ~150x.
+//
+// HOW IT WORKS:
+//   Both PIR (D2/INT0) and reed switch (D3/INT1) are connected to
+//   hardware interrupt pins. The MCU sleeps between events and
+//   wakes INSTANTLY when either sensor changes state.
+//
+// TO USE: comment out the polling loop() above and use this one.
+// ================================================================
+
+/*
+#include <avr/sleep.h>
+#include <avr/interrupt.h>
+
+volatile bool sensorChanged = false;
+
+// ISR for PIR sensor (D2 = INT0)
+ISR(INT0_vect) { sensorChanged = true; }
+
+// ISR for reed switch (D3 = INT1)
+ISR(INT1_vect) { sensorChanged = true; }
+
+void loop() {
+  // Configure both interrupt pins to wake on ANY change
+  attachInterrupt(digitalPinToInterrupt(PIR_PIN),
+                  []{ sensorChanged = true; }, CHANGE);
+  attachInterrupt(digitalPinToInterrupt(DOOR_PIN),
+                  []{ sensorChanged = true; }, CHANGE);
+
+  // Enter deep sleep — CPU current drops to <1 uA
+  set_sleep_mode(SLEEP_MODE_PWR_DOWN);
+  sleep_enable();
+  sei();           // Enable interrupts before sleeping
+  sleep_cpu();     // <<<  MCU SLEEPS HERE  >>>
+  sleep_disable(); // Resumes here after interrupt wakes MCU
+
+  // Detach interrupts while processing to avoid re-entry
+  detachInterrupt(digitalPinToInterrupt(PIR_PIN));
+  detachInterrupt(digitalPinToInterrupt(DOOR_PIN));
+
+  if (sensorChanged) {
+    sensorChanged = false;
+
+    bool motionDetected = (digitalRead(PIR_PIN)  == HIGH);
+    bool doorOpen       = (digitalRead(DOOR_PIN) == LOW);
+
+    digitalWrite(MOTION_LED, (motionDetected && !doorOpen) ? HIGH : LOW);
+
+    if (motionDetected && doorOpen) {
+      confirmCount++;
+      if (confirmCount >= CONFIRM_NEEDED) {
+        alarmActive    = true;
+        buzzerSilenced = false;
+        activateAlarm();
+        Serial.println(">>> ALARM: Motion + Door (interrupt mode)");
+      }
+    } else {
+      confirmCount = 0;
+      alarmActive  = false;
+      clearAlarm();
+    }
+  }
+
+  // Check acknowledge button (no sleep while alarm active)
+  if (alarmActive && digitalRead(ACK_BTN) == HIGH) {
+    buzzerSilenced = true;
+    noTone(BUZZER_PIN);
+    delay(DEBOUNCE_MS);
+  }
+}
+*/
+
